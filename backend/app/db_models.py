@@ -47,3 +47,4 @@ from app.study.models import (  # noqa: F401
     StudyUnit,
     WhiteboardExercise,
 )
+from app.voice.models import VoiceProvider  # noqa: F401

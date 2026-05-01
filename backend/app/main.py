@@ -258,6 +258,7 @@ from app.models_config.router import router as models_router  # noqa: E402
 from app.notifications.router import router as notifications_router  # noqa: E402
 from app.search.router import router as search_router  # noqa: E402
 from app.study.router import router as study_router  # noqa: E402
+from app.voice.router import router as voice_router  # noqa: E402
 
 app.include_router(auth_router, prefix="/api/auth", tags=["auth"])
 app.include_router(mfa_router, prefix="/api/auth/mfa", tags=["mfa"])
@@ -286,6 +287,7 @@ app.include_router(
 # so it slots in without a double-prefix here.
 app.include_router(chat_compare_router)
 app.include_router(models_router, prefix="/api/models", tags=["models"])
+app.include_router(voice_router, prefix="/api/voice", tags=["voice"])
 # Custom Models — admin-curated assistants (personality + knowledge
 # library). Lives under the admin prefix so non-admins can't list
 # them; the picker integration on ``/api/models/available`` exposes

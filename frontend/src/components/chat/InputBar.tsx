@@ -13,6 +13,8 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
+  Mic,
+  MicOff,
   Paperclip,
   Square,
   Upload,
@@ -23,6 +25,8 @@ import { filesApi } from "@/api/files";
 import type { WebSearchMode } from "@/api/types";
 import { useInvalidateFiles } from "@/hooks/useFiles";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useServerTranscription } from "@/hooks/useServerTranscription";
+import { useVoiceAvailability } from "@/hooks/useVoiceAvailability";
 import { useModelStore } from "@/store/modelStore";
 import { cn } from "@/utils/cn";
 
@@ -155,6 +159,41 @@ export function InputBar({
         m.model_id === s.selectedModelId
     ) ?? null
   );
+
+  // Server-side dictation. The availability probe drives whether we
+  // render the mic button at all — hiding it when no STT provider is
+  // configured is cheaper UX than showing a disabled button with an
+  // "ask an admin" tooltip every time the user hovers it.
+  const voiceAvailability = useVoiceAvailability();
+  const sttAvailable = voiceAvailability.data?.stt === true;
+  const appendTranscript = useCallback((text: string) => {
+    // Append rather than replace — the user may have typed something
+    // before / between dictation passes. A single leading space when
+    // the textarea already has content keeps "Hello" + "world" from
+    // glueing into "Helloworld".
+    setValue((prev) => {
+      if (prev.length === 0) return text;
+      const sep = /\s$/.test(prev) ? "" : " ";
+      return `${prev}${sep}${text}`;
+    });
+    // Move the caret to the end so the next keystroke lands after
+    // the inserted text, and refocus the textarea so the user can
+    // keep typing without an extra click.
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const pos = el.value.length;
+      try {
+        el.setSelectionRange(pos, pos);
+      } catch {
+        // older browsers
+      }
+    });
+  }, []);
+  const transcription = useServerTranscription({
+    onTranscript: appendTranscript,
+  });
 
   const dropAllowed = allowAttachments && !disabled && !streaming;
 
@@ -497,6 +536,30 @@ export function InputBar({
               </span>
             </div>
           )}
+          {transcription.state === "transcribing" && (
+            <div
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px]",
+                "bg-[var(--accent)]/10 text-[var(--accent)]"
+              )}
+              role="status"
+            >
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+              <span className="leading-snug">Transcribing audio...</span>
+            </div>
+          )}
+          {transcription.state === "error" && transcription.error && (
+            <div
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px]",
+                "bg-red-500/10 text-red-600 dark:text-red-400"
+              )}
+              role="alert"
+            >
+              <MicOff className="h-3 w-3 shrink-0" />
+              <span className="leading-snug">{transcription.error}</span>
+            </div>
+          )}
           <textarea
             ref={textareaRef}
             value={value}
@@ -558,6 +621,23 @@ export function InputBar({
                   enabled={toolsEnabled}
                   onToggle={onToolsChange}
                   disabled={disabled || streaming}
+                />
+              )}
+              {sttAvailable && transcription.supported && (
+                <MicButton
+                  state={transcription.state}
+                  isMobile={isMobile}
+                  disabled={disabled || streaming}
+                  onClick={() => {
+                    if (transcription.state === "recording") {
+                      void transcription.stop();
+                    } else if (
+                      transcription.state === "idle" ||
+                      transcription.state === "error"
+                    ) {
+                      void transcription.start();
+                    }
+                  }}
                 />
               )}
             </div>
@@ -642,6 +722,85 @@ export function InputBar({
         />
       )}
     </div>
+  );
+}
+
+// ----------------------------------------------------------------
+// Mic button — server STT capture toggle. Mirrors the four-pill
+// toolbar shape (Attach / Web / Tools) so the row stays visually
+// consistent on both mobile (icon-only circle) and desktop
+// (icon + label pill). Hidden entirely when no STT provider is
+// configured for the user; the parent decides that via
+// ``useVoiceAvailability``.
+// ----------------------------------------------------------------
+function MicButton({
+  state,
+  isMobile,
+  disabled,
+  onClick,
+}: {
+  state: "idle" | "recording" | "transcribing" | "error";
+  isMobile: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const recording = state === "recording";
+  const busy = state === "transcribing";
+  // ``aria-pressed`` flips with the recording state so screen readers
+  // announce "Stop recording, pressed" while the mic is hot. The
+  // transcribing state stays unpressed because clicking does nothing.
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled || busy}
+      aria-pressed={recording}
+      aria-label={
+        recording
+          ? "Stop recording"
+          : busy
+          ? "Transcribing audio"
+          : "Start voice input"
+      }
+      title={
+        recording
+          ? "Stop recording"
+          : busy
+          ? "Transcribing..."
+          : "Voice input — record a clip and we'll transcribe it"
+      }
+      className={cn(
+        "inline-flex items-center rounded-full border transition",
+        "disabled:cursor-not-allowed disabled:opacity-40",
+        isMobile
+          ? "h-9 w-9 justify-center"
+          : "h-8 gap-1.5 px-2.5 text-xs",
+        recording
+          // Active state mirrors the "stop generating" pill: filled
+          // accent-coloured background + a slow pulse so the user
+          // can see at a glance that the mic is hot.
+          ? "border-red-500/60 bg-red-500/10 text-red-600 animate-pulse dark:text-red-400"
+          : "border-[var(--border)] bg-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+      )}
+    >
+      {busy ? (
+        <Loader2
+          className={cn(
+            isMobile ? "h-4 w-4" : "h-3.5 w-3.5",
+            "animate-spin"
+          )}
+        />
+      ) : recording ? (
+        <MicOff className={isMobile ? "h-4 w-4" : "h-3.5 w-3.5"} />
+      ) : (
+        <Mic className={isMobile ? "h-4 w-4" : "h-3.5 w-3.5"} />
+      )}
+      {!isMobile && (
+        <span className="font-medium">
+          {recording ? "Stop" : busy ? "Working" : "Voice"}
+        </span>
+      )}
+    </button>
   );
 }
 
